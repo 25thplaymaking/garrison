@@ -127,7 +127,7 @@ describe('ConsoleModule optimizations and functionality', () => {
       expect(screen.getByText(/Live stream connected/i)).toBeInTheDocument();
     });
 
-    it('batches rapid logs and renders only the virtualized visible window', async () => {
+    it('batches rapid logs and lets the browser skip off-screen rows', async () => {
       render(<ConsoleModule />);
       const ws = FakeWebSocket.instances[0];
 
@@ -158,11 +158,103 @@ describe('ConsoleModule optimizations and functionality', () => {
       // Verify total entries indicator
       expect(screen.getByText(/200 entries in view/i)).toBeInTheDocument();
 
-      // In the virtualized viewport, NOT all 200 elements are rendered as DOM rows.
-      // Only the visible slice plus overscan is rendered (~40-60 rows).
+      // Every row is in the DOM (no height estimate to drift from the real,
+      // wrapping rows); content-visibility lets the browser skip painting
+      // the ones off screen.
       const renderedRows = screen.getAllByTestId('console-log-row');
-      expect(renderedRows.length).toBeLessThan(100);
-      expect(renderedRows.length).toBeGreaterThan(0);
+      expect(renderedRows).toHaveLength(200);
+      expect(renderedRows[0].style.contentVisibility).toBe('auto');
+    });
+
+    function streamLines(ws, count) {
+      act(() => {
+        ws.emitMessage({ type: 'status', state: 'live' });
+        for (let i = 0; i < count; i++) {
+          ws.emitMessage({ type: 'log', cursor: `s-${i}`, seq: i + 1, line: `line ${i}`, source: 'docker' });
+        }
+      });
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+    }
+
+    // Lay the log box out as scrolled away from the bottom.
+    function scrollAwayFromBottom(box) {
+      Object.defineProperty(box, 'scrollHeight', { configurable: true, value: 5000 });
+      Object.defineProperty(box, 'clientHeight', { configurable: true, value: 500 });
+      box.scrollTop = 1000;
+    }
+
+    it('does not pause on scroll events the page caused itself', () => {
+      render(<ConsoleModule />);
+      streamLines(FakeWebSocket.instances[0], 20);
+      const box = screen.getByTestId('console-log-container');
+
+      // Content height changing under the view fires scroll without any input.
+      scrollAwayFromBottom(box);
+      fireEvent.scroll(box);
+
+      expect(screen.queryByText(/auto-scroll paused/i)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /pause/i })).toBeInTheDocument();
+    });
+
+    it('pauses when the operator scrolls up', () => {
+      render(<ConsoleModule />);
+      streamLines(FakeWebSocket.instances[0], 20);
+      const box = screen.getByTestId('console-log-container');
+
+      fireEvent.wheel(box);
+      scrollAwayFromBottom(box);
+      fireEvent.scroll(box);
+
+      expect(screen.getByText(/scrolled up · auto-scroll paused/i)).toBeInTheDocument();
+    });
+
+    it('keeps a Pause click when the view is back at the bottom', () => {
+      render(<ConsoleModule />);
+      streamLines(FakeWebSocket.instances[0], 20);
+      const box = screen.getByTestId('console-log-container');
+
+      fireEvent.click(screen.getByRole('button', { name: /pause/i }));
+      fireEvent.wheel(box);
+      Object.defineProperty(box, 'scrollHeight', { configurable: true, value: 500 });
+      Object.defineProperty(box, 'clientHeight', { configurable: true, value: 500 });
+      box.scrollTop = 0;
+      fireEvent.scroll(box);
+
+      expect(screen.getByRole('button', { name: /resume/i })).toBeInTheDocument();
+    });
+
+    it('pauses when the operator holds the scrollbar before dragging it up', () => {
+      render(<ConsoleModule />);
+      streamLines(FakeWebSocket.instances[0], 20);
+      const box = screen.getByTestId('console-log-container');
+
+      // Press on the scrollbar, hold past the input window, then drag.
+      fireEvent.pointerDown(box);
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      scrollAwayFromBottom(box);
+      fireEvent.scroll(box);
+
+      expect(screen.getByText(/scrolled up · auto-scroll paused/i)).toBeInTheDocument();
+    });
+
+    it('ignores page-caused scrolls again once the button is released', () => {
+      render(<ConsoleModule />);
+      streamLines(FakeWebSocket.instances[0], 20);
+      const box = screen.getByTestId('console-log-container');
+
+      fireEvent.pointerDown(box);
+      fireEvent.pointerUp(window);
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      scrollAwayFromBottom(box);
+      fireEvent.scroll(box);
+
+      expect(screen.queryByText(/auto-scroll paused/i)).not.toBeInTheDocument();
     });
 
     it('caps log buffer at MAX_LOG_BUFFER (2000) under heavy load', async () => {

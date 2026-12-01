@@ -88,8 +88,15 @@ const SCROLL_THRESHOLD = 60;
 const MAX_CURSOR_CACHE = 5000;
 const TRIMMED_CURSOR_CACHE = 3000;
 const FLUSH_INTERVAL_MS = 64; // ~15 FPS max state updates during high log bursts
-const ITEM_HEIGHT = 28;
-const OVERSCAN = 25;
+// How long after a wheel, touch, key or pointer event a scroll counts as the
+// operator's.
+const USER_SCROLL_WINDOW_MS = 600;
+// Every row stays in the DOM; `content-visibility: auto` lets the browser skip
+// laying out and painting the off-screen ones. The intrinsic size is only a
+// placeholder until a row is first rendered (`auto` then remembers its real
+// height), so wrapped lines no longer throw the scroll position off the way a
+// fixed-height windowing estimate did.
+const ROW_STYLE = { contentVisibility: 'auto', containIntrinsicSize: 'auto 34px' };
 
 const SOURCE_LABELS = { docker: 'Docker', profile: 'Files', rcon: 'RCON' };
 
@@ -135,10 +142,6 @@ function ConsoleModule() {
   const [closeReason, setCloseReason] = useState('');
   const [reconnectWarning, setReconnectWarning] = useState('');
 
-  // Virtualization state
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(500);
-
   const logRef = useRef(null);
   const wsRef = useRef(null);
   const reconnectTimerRef = useRef(null);
@@ -149,48 +152,70 @@ function ConsoleModule() {
   const lastFlushTimeRef = useRef(0);
   const flushTimerRef = useRef(null);
   const pausedRef = useRef(paused);
-  const isProgrammaticScrollRef = useRef(false);
+  // Set while the Pause button holds the stream, so scrolling back to the
+  // bottom does not silently resume it.
+  const manualPauseRef = useRef(false);
+  // Until when a scroll event counts as the operator's (wheel, touch, keys,
+  // scrollbar drag) rather than the page's own.
+  const userScrollUntilRef = useRef(0);
+  // True while a mouse button or pen is down on the log box. A scrollbar drag
+  // can run longer than USER_SCROLL_WINDOW_MS, and it fires no further events
+  // on the box until the button is released.
+  const pointerHeldRef = useRef(false);
 
   useEffect(() => {
     pausedRef.current = paused;
   }, [paused]);
 
-  // Keep viewportHeight updated with element clientHeight
-  useEffect(() => {
-    const el = logRef.current;
-    if (!el) return undefined;
-    setViewportHeight(el.clientHeight || 500);
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        if (entry.contentRect?.height) {
-          setViewportHeight(entry.contentRect.height);
-        }
-      }
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
+  // Only a scroll the operator started may pause or resume the stream. Scroll
+  // events also fire when the content height changes under the view (new
+  // lines, rows re-measuring) or when auto-scroll pins to the bottom; letting
+  // those toggle the pause made the console flip between paused and live on
+  // its own, and undid a Pause click straight away.
+  const markUserScroll = useCallback(() => {
+    userScrollUntilRef.current = Date.now() + USER_SCROLL_WINDOW_MS;
   }, []);
+
+  const handlePointerDown = useCallback(() => {
+    pointerHeldRef.current = true;
+    markUserScroll();
+  }, [markUserScroll]);
+
+  // The button can be released outside the box, so listen on the window. A
+  // pointermove with no button down also ends the hold, in case the release
+  // was missed.
+  useEffect(() => {
+    const release = () => {
+      if (!pointerHeldRef.current) return;
+      pointerHeldRef.current = false;
+      markUserScroll();
+    };
+    const releaseIfUp = (event) => {
+      if (event.buttons === 0) release();
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    window.addEventListener('pointermove', releaseIfUp);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+      window.removeEventListener('pointermove', releaseIfUp);
+    };
+  }, [markUserScroll]);
 
   const handleScroll = useCallback(() => {
     const el = logRef.current;
     if (!el) return;
-
-    setScrollTop(el.scrollTop);
-
-    // If scroll was initiated programmatically by auto-scroll, don't trigger pause
-    if (isProgrammaticScrollRef.current) {
-      isProgrammaticScrollRef.current = false;
-      return;
-    }
+    if (!pointerHeldRef.current && Date.now() > userScrollUntilRef.current) return;
 
     const atBottom = (el.scrollHeight - el.scrollTop - el.clientHeight) < SCROLL_THRESHOLD;
     setIsNearBottom(atBottom);
-    // Auto-pause when user scrolls away from the bottom
+    // Auto-pause when the operator scrolls away from the bottom, resume when
+    // they scroll back down, unless they paused with the button.
     if (!atBottom && !pausedRef.current) {
       setPaused(true);
     }
-    if (atBottom && pausedRef.current) {
+    if (atBottom && pausedRef.current && !manualPauseRef.current) {
       setPaused(false);
     }
   }, []);
@@ -267,7 +292,6 @@ function ConsoleModule() {
         pendingEntriesRef.current = [];
         setBackfillInfo(null);
         setReconnectWarning('');
-        setScrollTop(0);
       }
 
       try {
@@ -425,13 +449,10 @@ function ConsoleModule() {
   // new entries don't make the view look "scrolled up".
   useEffect(() => {
     if (paused) return;
-    const el = logRef.current;
-    if (!el) return;
-    isProgrammaticScrollRef.current = true;
+    if (!logRef.current) return;
     requestAnimationFrame(() => {
       if (logRef.current) {
         logRef.current.scrollTop = logRef.current.scrollHeight;
-        setScrollTop(logRef.current.scrollTop);
         setIsNearBottom(true);
       }
     });
@@ -448,20 +469,6 @@ function ConsoleModule() {
     }
     return result;
   }, [filter, errorsOnly, logs]);
-
-  // Virtualization window calculations
-  const totalCount = filteredLogs.length;
-  const totalHeight = totalCount * ITEM_HEIGHT;
-  const startIndex = Math.max(0, Math.floor(scrollTop / ITEM_HEIGHT) - OVERSCAN);
-  const visibleCount = Math.ceil(viewportHeight / ITEM_HEIGHT) + OVERSCAN * 2;
-  const endIndex = Math.min(totalCount, startIndex + visibleCount);
-
-  const topSpacerHeight = startIndex * ITEM_HEIGHT;
-  const bottomSpacerHeight = Math.max(0, (totalCount - endIndex) * ITEM_HEIGHT);
-  const visibleLogs = useMemo(
-    () => filteredLogs.slice(startIndex, endIndex),
-    [filteredLogs, startIndex, endIndex],
-  );
 
   const handleCopy = async () => {
     const text = filteredLogs.map((log) => formatConsoleLine(log)).join('\n');
@@ -483,7 +490,6 @@ function ConsoleModule() {
     setLogs([]);
     pendingEntriesRef.current = [];
     seenCursorsRef.current = new Set();
-    setScrollTop(0);
   }, []);
 
   const connectionLabel = {
@@ -531,13 +537,12 @@ function ConsoleModule() {
   const handleTogglePause = useCallback(() => {
     setPaused((current) => {
       const next = !current;
+      manualPauseRef.current = next;
       if (!next && logRef.current) {
         setIsNearBottom(true);
-        isProgrammaticScrollRef.current = true;
         requestAnimationFrame(() => {
           if (logRef.current) {
             logRef.current.scrollTop = logRef.current.scrollHeight;
-            setScrollTop(logRef.current.scrollTop);
           }
         });
       }
@@ -613,6 +618,11 @@ function ConsoleModule() {
         <div
           ref={logRef}
           onScroll={handleScroll}
+          onWheel={markUserScroll}
+          onTouchMove={markUserScroll}
+          onPointerDown={handlePointerDown}
+          onKeyDown={markUserScroll}
+          tabIndex={0}
           className="h-[60vh] overflow-y-auto font-mono text-xs leading-relaxed"
           style={{ scrollBehavior: 'auto' }}
           data-testid="console-log-container"
@@ -639,14 +649,13 @@ function ConsoleModule() {
               )}
             </div>
           ) : (
-            <div className="p-3" style={{ minHeight: `${totalHeight}px`, boxSizing: 'border-box' }}>
-              {topSpacerHeight > 0 && <div style={{ height: `${topSpacerHeight}px` }} aria-hidden="true" />}
-              {visibleLogs.map((log) => (
+            <div className="p-3">
+              {filteredLogs.map((log) => (
                 <div
                   key={log.id}
                   data-testid="console-log-row"
                   className="grid grid-cols-[72px_132px_1fr] gap-3 py-1 hover:bg-zinc-900/50"
-                  style={{ minHeight: `${ITEM_HEIGHT}px` }}
+                  style={ROW_STYLE}
                 >
                   <span className="pt-0.5 text-[11px] text-zinc-600">{log.formattedTs}</span>
                   <div className="pt-0.5">
@@ -659,7 +668,6 @@ function ConsoleModule() {
                   </div>
                 </div>
               ))}
-              {bottomSpacerHeight > 0 && <div style={{ height: `${bottomSpacerHeight}px` }} aria-hidden="true" />}
             </div>
           )}
         </div>
