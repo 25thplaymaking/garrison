@@ -1068,8 +1068,11 @@ async def provision_server(server: Dict[str, Any]) -> Dict[str, Any]:
     if result.container_started:
         effective_provisioning = "completed"
         if live_running:
-            effective_status = "running"
-            effective_readiness = "ready"
+            # The container is up but the game is still booting; the health
+            # monitor promotes the server to running once it is online.
+            effective_status = "starting"
+            effective_readiness = "initializing"
+            result.updates["startup_phase"] = "starting"
         else:
             effective_status = "starting"
             effective_readiness = "initializing"
@@ -1160,14 +1163,16 @@ async def start_server(server: Dict[str, Any]) -> Dict[str, Any]:
     return {
         **runtime_updates,
         "deployment_state": server.get("deployment_state", "created"),
-        "status": "running",
+        "status": "starting",
+        "startup_phase": "starting",
+        "startup_phase_run": None,
         "provisioning_state": "completed",
         "provisioning_step": "ready",
         "config_path": config_result,
         "last_known_container_status": (details or {}).get("status", "running"),
         "sat_config_path": sat_path or "",
         "sat_status": sat_state,
-        "readiness_state": "ready",
+        "readiness_state": "initializing",
     }
 
 
@@ -1200,13 +1205,15 @@ async def restart_server(server: Dict[str, Any]) -> Dict[str, Any]:
     sat_path, sat_state = discover_sat_config(server["profile_path"])
     return {
         "deployment_state": server.get("deployment_state", "created"),
-        "status": "running",
+        "status": "starting",
+        "startup_phase": "starting",
+        "startup_phase_run": None,
         "provisioning_state": "completed",
         "provisioning_step": "ready",
         "last_known_container_status": (details or {}).get("status", "running"),
         "sat_config_path": sat_path or "",
         "sat_status": sat_state,
-        "readiness_state": "ready",
+        "readiness_state": "initializing",
     }
 
 
@@ -1236,14 +1243,16 @@ async def reconfigure_server(server: Dict[str, Any]) -> Dict[str, Any]:
     return {
         **runtime_updates,
         "deployment_state": server.get("deployment_state", "created"),
-        "status": "running",
+        "status": "starting",
+        "startup_phase": "starting",
+        "startup_phase_run": None,
         "provisioning_state": "completed",
         "provisioning_step": "ready",
         "config_path": config_result,
         "last_known_container_status": (details or {}).get("status", "running"),
         "sat_config_path": sat_path or "",
         "sat_status": sat_state,
-        "readiness_state": "ready",
+        "readiness_state": "initializing",
     }
 
 

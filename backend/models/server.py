@@ -122,6 +122,12 @@ class ManagedServer(BaseModel):
     script_limit_patch: bool = False
     startup_parameters: List[str] = Field(default_factory=list)
     startup_grace_until: Optional[datetime] = None
+    # While status is "starting": starting | updating_game | downloading_mods |
+    # initializing, read from the current container run's log by the health
+    # monitor (services/server_health_monitor.py). startup_phase_run is that
+    # run's container StartedAt, so a new run starts over.
+    startup_phase: Optional[str] = None
+    startup_phase_run: Optional[str] = None
     tags: List[str] = Field(default_factory=list)
     notes: List[Dict[str, Any]] = Field(default_factory=list)
 

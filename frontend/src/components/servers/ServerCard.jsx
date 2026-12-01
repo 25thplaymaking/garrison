@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import MeasuredChartContainer from '@/components/charts/MeasuredChartContainer';
 import { Play, Square, RotateCcw, Users, Gauge, Clock, Info, Box, RadioTower, AlertTriangle, Loader2, Stethoscope } from 'lucide-react';
 import { LineChart, Line, Tooltip, YAxis } from 'recharts';
-import { canRestartServer, canStartServer, canStopServer, currentFailureMessage, isServerDegraded, normalizeServer } from '@/utils/serverStatus';
+import { canRestartServer, canStartServer, canStopServer, currentFailureMessage, isServerDegraded, normalizeServer, startupPhaseLabel, startupPhaseTone } from '@/utils/serverStatus';
 
 const PERIODS = ['1d', '7d', '30d'];
 
@@ -15,7 +15,7 @@ function getStatusVisuals(status) {
     case 'running':
       return {
         label: 'Online',
-        badge: 'border-[rgba(232,131,58,0.32)] bg-[rgba(232,131,58,0.09)] text-brand-light',
+        badge: 'border-green-500/35 bg-green-500/10 text-green-300',
         glow: '',
         dotCls: 'h-2.5 w-2.5 rounded-full bg-green-400 animate-pulse',
       };
@@ -35,12 +35,18 @@ function getStatusVisuals(status) {
         dotCls: 'h-2.5 w-2.5 rounded-full bg-red-500 animate-[blink_1s_step-end_infinite]',
       };
     case 'starting':
-    case 'stopping':
       return {
-        label: status === 'starting' ? 'Starting' : 'Stopping',
+        label: 'Starting',
         badge: 'border-amber-500/35 bg-amber-500/10 text-amber-300',
         glow: '',
         dotCls: 'h-2.5 w-2.5 rounded-full bg-amber-400 animate-spin border-t-2 border-amber-200',
+      };
+    case 'stopping':
+      return {
+        label: 'Stopping',
+        badge: 'border-[rgba(232,131,58,0.32)] bg-[rgba(232,131,58,0.09)] text-brand-light',
+        glow: '',
+        dotCls: 'h-2.5 w-2.5 rounded-full bg-brand-light animate-spin border-t-2 border-white/50',
       };
     case 'deletion_pending':
       return {
@@ -283,7 +289,14 @@ function ServerCard({ server, metrics, metricsState, pendingAction, onStart, onS
   const normalized = normalizeServer(server);
   const displayStatus = normalized.status === 'running' && isServerDegraded(normalized) ? 'degraded' : normalized.status;
   const { id, name, description } = normalized;
-  const { glow, dotCls, label: statusLabel, badge } = getStatusVisuals(displayStatus);
+  const visuals = getStatusVisuals(displayStatus);
+  const phaseTone = startupPhaseTone(normalized);
+  const { glow } = visuals;
+  const statusLabel = startupPhaseLabel(normalized) || visuals.label;
+  const badge = phaseTone?.badge || visuals.badge;
+  const dotCls = phaseTone
+    ? `h-2.5 w-2.5 rounded-full ${phaseTone.dot} animate-spin border-t-2 border-white/50`
+    : visuals.dotCls;
 
   const latest = metrics?.latest;
   const timeseries = metrics?.timeseries;

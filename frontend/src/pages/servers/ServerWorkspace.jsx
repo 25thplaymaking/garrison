@@ -54,22 +54,25 @@ import {
   getOperationalSummary,
   isServerDegraded,
   normalizeServer,
+  startupPhaseLabel,
+  startupPhaseTone,
 } from '@/utils/serverStatus';
 import { formatApiError } from '@/utils/errorMessages';
 
 const SUMMARY_REFRESH_MS = 15_000;
 
-// Same colour language as the fleet's server cards: gold for up, amber for
-// in-between states, red for failures, grey for off. Failures used to share the
-// gold of a healthy server, so an errored server read as online at a glance.
+// Same colour language as the fleet's server cards: green for up, amber and
+// gold for in-between states, red for failures, grey for off. Failures used to
+// share the colour of a healthy server, so an errored server read as online at
+// a glance.
 const TRANSITION_CLS = 'border-amber-500/35 bg-amber-500/10 text-amber-300';
 const FAILURE_CLS = 'border-red-500/35 bg-red-500/10 text-red-300';
 const STATUS_CONFIG = {
-  running: { label: 'Online', cls: 'border-[rgba(232,131,58,0.32)] bg-[rgba(232,131,58,0.09)] text-brand-light', dotCls: 'status-dot status-dot-online', icon: CheckCircle },
+  running: { label: 'Online', cls: 'border-green-500/35 bg-green-500/10 text-green-300', dotCls: 'status-dot status-dot-online', icon: CheckCircle },
   degraded: { label: 'Degraded', cls: TRANSITION_CLS, dotCls: 'status-dot status-dot-degraded', icon: AlertTriangle },
   starting: { label: 'Starting', cls: TRANSITION_CLS, dotCls: 'status-dot status-dot-degraded', icon: Loader2, spin: true },
   initializing: { label: 'Initializing', cls: TRANSITION_CLS, dotCls: 'status-dot status-dot-degraded', icon: Loader2, spin: true },
-  stopping: { label: 'Stopping', cls: TRANSITION_CLS, dotCls: 'status-dot status-dot-degraded', icon: Loader2, spin: true },
+  stopping: { label: 'Stopping', cls: 'border-[rgba(232,131,58,0.32)] bg-[rgba(232,131,58,0.09)] text-brand-light', dotCls: 'status-dot status-dot-degraded', icon: Loader2, spin: true },
   stopped: { label: 'Offline', cls: 'border-[#7d7d7d]/40 bg-[#7d7d7d]/10 text-mil-muted', dotCls: 'status-dot status-dot-offline', icon: Circle },
   created: { label: 'Created', cls: 'border-[#7d7d7d]/40 bg-[#7d7d7d]/10 text-mil-muted', dotCls: 'status-dot status-dot-offline', icon: Info },
   error: { label: 'Error', cls: FAILURE_CLS, dotCls: 'status-dot status-dot-critical', icon: AlertTriangle },
@@ -631,10 +634,10 @@ function ServerWorkspaceContent() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <span className={`inline-flex h-9 items-center gap-1.5 border px-3 text-xs font-semibold ${cfg.cls}`} style={{ fontFamily: "var(--font-condensed)" }}>
+            <span className={`inline-flex h-9 items-center gap-1.5 border px-3 text-xs font-semibold ${startupPhaseTone(server)?.badge || cfg.cls}`} style={{ fontFamily: "var(--font-condensed)" }}>
               <span className={cfg.dotCls} />
               <StatusIcon className={`h-3.5 w-3.5 ${cfg.spin ? 'animate-spin' : ''}`} />
-              {cfg.label}
+              {startupPhaseLabel(server) || cfg.label}
             </span>
 
             {dirtySourceCount > 0 && (
