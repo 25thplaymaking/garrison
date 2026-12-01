@@ -927,6 +927,8 @@ def _server_summary_response(server: dict) -> dict:
         "provisioning_state": doc.get("provisioning_state"),
         "provisioning_step": doc.get("provisioning_step"),
         "readiness_state": doc.get("readiness_state"),
+        # The header badge shows the boot phase while a server is starting.
+        "startup_phase": doc.get("startup_phase"),
         "summary_message": doc.get("summary_message", ""),
         "needs_manual_intervention": doc.get("needs_manual_intervention", False),
         "provisioning_warnings": doc.get("provisioning_warnings", []),
@@ -1669,6 +1671,7 @@ async def start_server(server_id: str, current_user: dict = Depends(_require_ser
             "status": "starting",
             "provisioning_step": "starting_container",
             "readiness_state": "initializing",
+            "startup_phase": "starting",
             "startup_grace_until": _startup_grace_until(),
             "updated_at": now,
         }},
@@ -1780,6 +1783,7 @@ async def restart_server(server_id: str, current_user: dict = Depends(_require_s
         {"$set": {
             "status": "starting",
             "readiness_state": "initializing",
+            "startup_phase": "starting",
             "startup_grace_until": _startup_grace_until(),
             "last_started": now,
             "updated_at": now,
@@ -1837,6 +1841,7 @@ async def reconfigure_server(server_id: str, current_user: dict = Depends(_requi
         {"$set": {
             "status": "starting",
             "readiness_state": "initializing",
+            "startup_phase": "starting",
             "startup_grace_until": _startup_grace_until(),
             "last_started": now,
             "updated_at": now,
@@ -1901,6 +1906,7 @@ async def update_server_runtime(server_id: str, current_user: dict = Depends(_re
                 "status": "starting" if was_running else "stopped",
                 "last_known_container_status": "running" if was_running else "created",
                 "readiness_state": "initializing" if was_running else "pending",
+                "startup_phase": "starting" if was_running else None,
                 "startup_grace_until": _startup_grace_until() if was_running else None,
                 "updated_at": datetime.now(timezone.utc),
             })

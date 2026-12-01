@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import MeasuredChartContainer from '@/components/charts/MeasuredChartContainer';
 import { Play, Square, RotateCcw, Users, Gauge, Clock, Info, Box, RadioTower, AlertTriangle, Loader2, Stethoscope } from 'lucide-react';
 import { LineChart, Line, Tooltip, YAxis } from 'recharts';
-import { canRestartServer, canStartServer, canStopServer, currentFailureMessage, isServerDegraded, normalizeServer } from '@/utils/serverStatus';
+import { canRestartServer, canStartServer, canStopServer, currentFailureMessage, isServerDegraded, normalizeServer, startupPhaseLabel, startupPhaseTone } from '@/utils/serverStatus';
 
 const PERIODS = ['1d', '7d', '30d'];
 
@@ -283,7 +283,14 @@ function ServerCard({ server, metrics, metricsState, pendingAction, onStart, onS
   const normalized = normalizeServer(server);
   const displayStatus = normalized.status === 'running' && isServerDegraded(normalized) ? 'degraded' : normalized.status;
   const { id, name, description } = normalized;
-  const { glow, dotCls, label: statusLabel, badge } = getStatusVisuals(displayStatus);
+  const visuals = getStatusVisuals(displayStatus);
+  const phaseTone = startupPhaseTone(normalized);
+  const { glow } = visuals;
+  const statusLabel = startupPhaseLabel(normalized) || visuals.label;
+  const badge = phaseTone?.badge || visuals.badge;
+  const dotCls = phaseTone
+    ? `h-2.5 w-2.5 rounded-full ${phaseTone.dot} animate-spin border-t-2 border-white/50`
+    : visuals.dotCls;
 
   const latest = metrics?.latest;
   const timeseries = metrics?.timeseries;

@@ -54,6 +54,8 @@ import {
   getOperationalSummary,
   isServerDegraded,
   normalizeServer,
+  startupPhaseLabel,
+  startupPhaseTone,
 } from '@/utils/serverStatus';
 import { formatApiError } from '@/utils/errorMessages';
 
@@ -631,10 +633,10 @@ function ServerWorkspaceContent() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <span className={`inline-flex h-9 items-center gap-1.5 border px-3 text-xs font-semibold ${cfg.cls}`} style={{ fontFamily: "var(--font-condensed)" }}>
+            <span className={`inline-flex h-9 items-center gap-1.5 border px-3 text-xs font-semibold ${startupPhaseTone(server)?.badge || cfg.cls}`} style={{ fontFamily: "var(--font-condensed)" }}>
               <span className={cfg.dotCls} />
               <StatusIcon className={`h-3.5 w-3.5 ${cfg.spin ? 'animate-spin' : ''}`} />
-              {cfg.label}
+              {startupPhaseLabel(server) || cfg.label}
             </span>
 
             {dirtySourceCount > 0 && (
