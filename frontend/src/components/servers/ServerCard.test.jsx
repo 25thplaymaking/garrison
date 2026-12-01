@@ -227,11 +227,25 @@ describe('ServerCard startup phase colours', () => {
     ['starting', 'Starting', 'text-rose-300'],
     ['updating_game', 'Updating game', 'text-orange-300'],
     ['downloading_mods', 'Downloading mods', 'text-amber-300'],
-    ['initializing', 'Initializing', 'text-green-300'],
-  ])('colours phase %s from rose towards green', (phase, label, tone) => {
+    ['initializing', 'Initializing', 'text-brand-light'],
+  ])('colours phase %s from rose towards gold', (phase, label, tone) => {
     render(
       <MemoryRouter>
         <ServerCard server={{ id: 'server-4', name: 'Ops', status: 'starting', startup_phase: phase }} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(label)).toHaveClass(tone);
+  });
+});
+
+describe('ServerCard online and stopping colours', () => {
+  it.each([
+    ['running', 'Online', 'text-green-300'],
+    ['stopping', 'Stopping', 'text-brand-light'],
+  ])('colours %s as %s', (status, label, tone) => {
+    render(
+      <MemoryRouter>
+        <ServerCard server={{ id: 'server-5', name: 'Ops', status }} />
       </MemoryRouter>,
     );
     expect(screen.getByText(label)).toHaveClass(tone);

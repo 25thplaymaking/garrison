@@ -139,14 +139,14 @@ export function startupPhaseLabel(server) {
   return STARTUP_PHASE_LABELS[server.startup_phase] || STARTUP_PHASE_LABELS.starting;
 }
 
-// Rose to green as the boot advances (rose, not red: red means a failure),
-// with the usual in-between amber for the download. `badge` styles the status
-// pill, `dot` the card's spinner dot.
+// Rose, orange, amber, then gold as the boot advances, ending on the green of
+// Online (rose, not red: red means a failure). `badge` styles the status pill,
+// `dot` the card's spinner dot.
 const STARTUP_PHASE_TONES = {
   starting: { badge: 'border-rose-400/35 bg-rose-400/10 text-rose-300', dot: 'bg-rose-400' },
   updating_game: { badge: 'border-orange-500/35 bg-orange-500/10 text-orange-300', dot: 'bg-orange-400' },
   downloading_mods: { badge: 'border-amber-500/35 bg-amber-500/10 text-amber-300', dot: 'bg-amber-400' },
-  initializing: { badge: 'border-green-500/35 bg-green-500/10 text-green-300', dot: 'bg-green-400' },
+  initializing: { badge: 'border-[rgba(232,131,58,0.32)] bg-[rgba(232,131,58,0.09)] text-brand-light', dot: 'bg-brand-light' },
 };
 
 export function startupPhaseTone(server) {
