@@ -86,6 +86,10 @@ STARTUP_CONSOLE_TAIL_BYTES = 256 * 1024
 # would otherwise sit in "starting" forever; after this long with the container
 # up it is promoted the way it always was.
 STARTUP_UNTRACKED_PROMOTE_SECONDS = 15 * 60
+# How long after a start/restart request a container that started before the
+# request is treated as the old run still shutting down. Capped so a clock
+# mismatch between Docker and the panel can never hold a server in Starting.
+RESTART_HANDOVER_SECONDS = 2 * 60
 
 
 def scan_startup_phase(logs: str) -> tuple:
@@ -114,7 +118,8 @@ def _startup_progressed(server: dict, status_info) -> bool:
 
 def _parse_datetime(value):
     if isinstance(value, datetime):
-        return value
+        # Mongo hands datetimes back without a timezone; they are UTC.
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
     if isinstance(value, str):
         try:
             return datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -472,6 +477,13 @@ async def _advance_startup(server: dict, server_id: str, server_name: str,
                            container_name: str, status_info: dict, now: datetime):
     """Record which boot phase a starting server is in; promote it once online."""
     run_key = str(status_info.get("started_at") or "")
+    # A restart marks the server "starting" before the old container stops;
+    # that container's log says "online" and must not promote the new boot.
+    started_at = _parse_datetime(status_info.get("started_at"))
+    last_started = _parse_datetime(server.get("last_started"))
+    if (started_at and last_started and started_at < last_started
+            and (now - last_started).total_seconds() < RESTART_HANDOVER_SECONDS):
+        return
     same_run = server.get("startup_phase_run") == run_key
     stored = server.get("startup_phase") if same_run else None
 

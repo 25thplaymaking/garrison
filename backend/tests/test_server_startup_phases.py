@@ -278,3 +278,73 @@ def test_console_reader_ignores_a_log_older_than_the_run(tmp_path):
     _write(tmp_path / "logs" / "logs_old" / "console.log", ONLINE, run_start - 600)
 
     assert mon._read_run_console_log({"profile_path": str(tmp_path)}, run_start) == ""
+
+
+@pytest.mark.asyncio
+async def test_old_container_during_restart_does_not_promote(env):
+    db, state = env
+    # The route marked the server starting; the old run is still shutting down
+    # and its log says online.
+    state["logs"] = ONLINE
+    state["a2s"] = True
+    requested = NOW - timedelta(seconds=10)
+
+    await _evaluate(_server(last_started=requested), _running())
+
+    assert db.managed_servers.updates == []
+
+
+@pytest.mark.asyncio
+async def test_new_container_after_restart_still_promotes(env):
+    db, state = env
+    state["logs"] = ONLINE
+    requested = NOW - timedelta(seconds=60)
+    started = (requested + timedelta(seconds=15)).isoformat()
+
+    await _evaluate(_server(last_started=requested), _running(started))
+
+    assert _last_set(db)["status"] == "running"
+
+
+@pytest.mark.asyncio
+async def test_restart_guard_gives_up_after_the_handover_window(env):
+    db, state = env
+    # Docker's clock runs behind the panel's: never hold the server forever.
+    state["logs"] = ONLINE
+    requested = NOW - timedelta(seconds=mon.RESTART_HANDOVER_SECONDS + 1)
+    started = (requested - timedelta(seconds=5)).isoformat()
+
+    await _evaluate(_server(last_started=requested), _running(started))
+
+    assert _last_set(db)["status"] == "running"
+
+
+@pytest.mark.asyncio
+async def test_death_mid_boot_with_mongo_datetimes_is_a_crash(env, monkeypatch):
+    _, state = env
+    state["logs"] = "ENGINE (F): something broke"
+    calls = []
+
+    async def fake_failure(server, server_id, server_name):
+        calls.append("startup_failure")
+
+    async def fake_crash(*args):
+        calls.append("crash")
+
+    monkeypatch.setattr(mon, "_handle_startup_failure", fake_failure)
+    monkeypatch.setattr(mon, "_handle_crash", fake_crash)
+    dead = {"running": False, "status": "exited", "started_at": RUN, "restart_count": 0}
+    # Mongo returns datetimes without a timezone.
+    grace = (NOW - timedelta(seconds=1)).replace(tzinfo=None)
+
+    await _evaluate(
+        _server(startup_grace_until=grace, startup_phase="downloading_mods", startup_phase_run=RUN),
+        dead,
+    )
+
+    assert calls == ["crash"]
+
+
+def test_mongo_datetimes_are_read_as_utc():
+    naive = datetime(2026, 11, 30, 20, 0)
+    assert mon._parse_datetime(naive) == NOW
