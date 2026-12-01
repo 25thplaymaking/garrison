@@ -158,6 +158,10 @@ function ConsoleModule() {
   // Until when a scroll event counts as the operator's (wheel, touch, keys,
   // scrollbar drag) rather than the page's own.
   const userScrollUntilRef = useRef(0);
+  // True while a mouse button or pen is down on the log box. A scrollbar drag
+  // can run longer than USER_SCROLL_WINDOW_MS, and it fires no further events
+  // on the box until the button is released.
+  const pointerHeldRef = useRef(false);
 
   useEffect(() => {
     pausedRef.current = paused;
@@ -172,10 +176,37 @@ function ConsoleModule() {
     userScrollUntilRef.current = Date.now() + USER_SCROLL_WINDOW_MS;
   }, []);
 
+  const handlePointerDown = useCallback(() => {
+    pointerHeldRef.current = true;
+    markUserScroll();
+  }, [markUserScroll]);
+
+  // The button can be released outside the box, so listen on the window. A
+  // pointermove with no button down also ends the hold, in case the release
+  // was missed.
+  useEffect(() => {
+    const release = () => {
+      if (!pointerHeldRef.current) return;
+      pointerHeldRef.current = false;
+      markUserScroll();
+    };
+    const releaseIfUp = (event) => {
+      if (event.buttons === 0) release();
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    window.addEventListener('pointermove', releaseIfUp);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+      window.removeEventListener('pointermove', releaseIfUp);
+    };
+  }, [markUserScroll]);
+
   const handleScroll = useCallback(() => {
     const el = logRef.current;
     if (!el) return;
-    if (Date.now() > userScrollUntilRef.current) return;
+    if (!pointerHeldRef.current && Date.now() > userScrollUntilRef.current) return;
 
     const atBottom = (el.scrollHeight - el.scrollTop - el.clientHeight) < SCROLL_THRESHOLD;
     setIsNearBottom(atBottom);
@@ -589,7 +620,7 @@ function ConsoleModule() {
           onScroll={handleScroll}
           onWheel={markUserScroll}
           onTouchMove={markUserScroll}
-          onPointerDown={markUserScroll}
+          onPointerDown={handlePointerDown}
           onKeyDown={markUserScroll}
           tabIndex={0}
           className="h-[60vh] overflow-y-auto font-mono text-xs leading-relaxed"

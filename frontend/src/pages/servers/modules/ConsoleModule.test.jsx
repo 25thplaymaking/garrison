@@ -225,6 +225,38 @@ describe('ConsoleModule optimizations and functionality', () => {
       expect(screen.getByRole('button', { name: /resume/i })).toBeInTheDocument();
     });
 
+    it('pauses when the operator holds the scrollbar before dragging it up', () => {
+      render(<ConsoleModule />);
+      streamLines(FakeWebSocket.instances[0], 20);
+      const box = screen.getByTestId('console-log-container');
+
+      // Press on the scrollbar, hold past the input window, then drag.
+      fireEvent.pointerDown(box);
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      scrollAwayFromBottom(box);
+      fireEvent.scroll(box);
+
+      expect(screen.getByText(/scrolled up · auto-scroll paused/i)).toBeInTheDocument();
+    });
+
+    it('ignores page-caused scrolls again once the button is released', () => {
+      render(<ConsoleModule />);
+      streamLines(FakeWebSocket.instances[0], 20);
+      const box = screen.getByTestId('console-log-container');
+
+      fireEvent.pointerDown(box);
+      fireEvent.pointerUp(window);
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      scrollAwayFromBottom(box);
+      fireEvent.scroll(box);
+
+      expect(screen.queryByText(/auto-scroll paused/i)).not.toBeInTheDocument();
+    });
+
     it('caps log buffer at MAX_LOG_BUFFER (2000) under heavy load', async () => {
       render(<ConsoleModule />);
       const ws = FakeWebSocket.instances[0];
