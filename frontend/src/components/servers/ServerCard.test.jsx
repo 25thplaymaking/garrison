@@ -195,3 +195,59 @@ describe('parseServerDate', () => {
     expect(parseServerDate('not a date')).toBeNull();
   });
 });
+
+describe('ServerCard startup phases', () => {
+  const renderCard = (server) => render(
+    <MemoryRouter>
+      <ServerCard server={{ id: 'server-3', name: 'Ops', ...server }} />
+    </MemoryRouter>,
+  );
+
+  it.each([
+    [undefined, 'Starting'],
+    ['starting', 'Starting'],
+    ['updating_game', 'Updating game'],
+    ['downloading_mods', 'Downloading mods'],
+    ['initializing', 'Initializing'],
+  ])('labels a starting server in phase %s as %s', (phase, label) => {
+    renderCard({ status: 'starting', startup_phase: phase });
+    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.queryByText('Online')).not.toBeInTheDocument();
+  });
+
+  it('ignores a leftover phase once the server is running', () => {
+    renderCard({ status: 'running', startup_phase: 'downloading_mods' });
+    expect(screen.getByText('Online')).toBeInTheDocument();
+    expect(screen.queryByText('Downloading mods')).not.toBeInTheDocument();
+  });
+});
+
+describe('ServerCard startup phase colours', () => {
+  it.each([
+    ['starting', 'Starting', 'text-rose-300'],
+    ['updating_game', 'Updating game', 'text-orange-300'],
+    ['downloading_mods', 'Downloading mods', 'text-amber-300'],
+    ['initializing', 'Initializing', 'text-brand-light'],
+  ])('colours phase %s from rose towards gold', (phase, label, tone) => {
+    render(
+      <MemoryRouter>
+        <ServerCard server={{ id: 'server-4', name: 'Ops', status: 'starting', startup_phase: phase }} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(label)).toHaveClass(tone);
+  });
+});
+
+describe('ServerCard online and stopping colours', () => {
+  it.each([
+    ['running', 'Online', 'text-green-300'],
+    ['stopping', 'Stopping', 'text-brand-light'],
+  ])('colours %s as %s', (status, label, tone) => {
+    render(
+      <MemoryRouter>
+        <ServerCard server={{ id: 'server-5', name: 'Ops', status }} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(label)).toHaveClass(tone);
+  });
+});

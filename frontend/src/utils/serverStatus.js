@@ -124,6 +124,36 @@ export function getOperationalSummary(server) {
   };
 }
 
+// While a server is "starting" the health monitor records which boot phase the
+// game is in (see STARTUP_PHASES in services/server_health_monitor.py). It only
+// becomes "running" once the game is online.
+const STARTUP_PHASE_LABELS = {
+  starting: 'Starting',
+  updating_game: 'Updating game',
+  downloading_mods: 'Downloading mods',
+  initializing: 'Initializing',
+};
+
+export function startupPhaseLabel(server) {
+  if (server?.status !== 'starting') return null;
+  return STARTUP_PHASE_LABELS[server.startup_phase] || STARTUP_PHASE_LABELS.starting;
+}
+
+// Rose, orange, amber, then gold as the boot advances, ending on the green of
+// Online (rose, not red: red means a failure). `badge` styles the status pill,
+// `dot` the card's spinner dot.
+const STARTUP_PHASE_TONES = {
+  starting: { badge: 'border-rose-400/35 bg-rose-400/10 text-rose-300', dot: 'bg-rose-400' },
+  updating_game: { badge: 'border-orange-500/35 bg-orange-500/10 text-orange-300', dot: 'bg-orange-400' },
+  downloading_mods: { badge: 'border-amber-500/35 bg-amber-500/10 text-amber-300', dot: 'bg-amber-400' },
+  initializing: { badge: 'border-[rgba(232,131,58,0.32)] bg-[rgba(232,131,58,0.09)] text-brand-light', dot: 'bg-brand-light' },
+};
+
+export function startupPhaseTone(server) {
+  if (server?.status !== 'starting') return null;
+  return STARTUP_PHASE_TONES[server.startup_phase] || STARTUP_PHASE_TONES.starting;
+}
+
 export function canStartServer(server) {
   const normalized = normalizeServer(server);
   return ['created', 'stopped', 'error', 'crash_loop'].includes(normalized?.status);
@@ -136,5 +166,5 @@ export function canStopServer(server) {
 
 export function canRestartServer(server) {
   const normalized = normalizeServer(server);
-  return normalized?.status === 'running';
+  return ['running', 'starting'].includes(normalized?.status);
 }

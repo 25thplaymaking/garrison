@@ -10,7 +10,10 @@ import uuid
 from database import db
 from models.server import SERVER_STATUSES  # noqa: F401 – used for validation reference
 from services import crash_analysis
+from services.a2s_query import query_a2s_info
 from services.docker_agent import DockerAgent
+from services.server_logs import discover_log_files
+from services.server_runtime_host import get_server_runtime_host
 from services.server_notifications import sync_server_notifications
 
 logger = logging.getLogger(__name__)
@@ -57,10 +60,66 @@ _ERROR_MARKER = re.compile(r"\((E|F)\):")
 # and never stop a server; they would drown out the real cause.
 _ERROR_NOISE = re.compile(r"Wrong GUID/name for resource")
 
+# ── Startup phases ──────────────────────────────────────────────────────────
+# A container being up says nothing about the game: the first minutes go to
+# SteamCMD updating the game, then Workshop downloads, then loading the world.
+# While a server is "starting" the monitor reads the current run's log to say
+# which of these it is in, and only calls it "running" once the game is online.
+# The latest marker in the log wins: the game can load mission configs before
+# it downloads a missing addon, so the phases do not strictly advance.
+STARTUP_PHASES = ("starting", "updating_game", "downloading_mods", "initializing")
+_STARTUP_PHASE_MARKERS = (
+    ("updating_game", re.compile(
+        r"Update state \(0x|Downloading update|Verifying installation|Installing update")),
+    # "Downloading 3 addons:" then per-mod progress and "Download speed ..."
+    # lines, written to the profile's console.log rather than to stdout.
+    ("downloading_mods", re.compile(
+        r"Downloading \d+ addons?\b|Download speed [\d.]+ [KMG]B/s|Addon Download started"
+        r"|Downloading [0-9A-Fa-f]{16} version|Updating [0-9A-Fa-f]{16} from")),
+    ("initializing", re.compile(r"Required addons are ready to use|Game successfully created")),
+)
+_STARTUP_READY_MARKER = re.compile(r"Entered online game state|Server registered with address")
+STARTUP_LOG_TAIL_LINES = 400
+# How much of the end of the game's console.log to scan each poll.
+STARTUP_CONSOLE_TAIL_BYTES = 256 * 1024
+# A run whose log never matched any marker (an image that logs differently)
+# would otherwise sit in "starting" forever; after this long with the container
+# up it is promoted the way it always was.
+STARTUP_UNTRACKED_PROMOTE_SECONDS = 15 * 60
+# How long after a start/restart request a container that started before the
+# request is treated as the old run still shutting down. Capped so a clock
+# mismatch between Docker and the panel can never hold a server in Starting.
+RESTART_HANDOVER_SECONDS = 2 * 60
+
+
+def scan_startup_phase(logs: str) -> tuple:
+    """Return ``(phase of the last marker line, game online)`` for log text
+    in the order it was written."""
+    latest = None
+    for line in (logs or "").splitlines():
+        if _STARTUP_READY_MARKER.search(line):
+            return STARTUP_PHASES[-1], True
+        for phase, pattern in _STARTUP_PHASE_MARKERS:
+            if pattern.search(line):
+                latest = phase
+                break
+    return latest, False
+
+
+def _startup_progressed(server: dict, status_info) -> bool:
+    """True when this container run got past launch before it went down."""
+    run_key = str((status_info or {}).get("started_at") or "")
+    return (
+        bool(run_key)
+        and server.get("startup_phase_run") == run_key
+        and server.get("startup_phase") in STARTUP_PHASES[1:]
+    )
+
 
 def _parse_datetime(value):
     if isinstance(value, datetime):
-        return value
+        # Mongo hands datetimes back without a timezone; they are UTC.
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
     if isinstance(value, str):
         try:
             return datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -260,6 +319,10 @@ async def _evaluate_server(server: dict, server_id: str, server_name: str,
         and status_info.get("status") in ("exited", "dead")
     )
 
+    # A run that died after it got past launch (mid-download, mid-load) was
+    # treated as a crashed running server back when "starting" ended as soon
+    # as the container was up; it keeps that handling, auto-restart included.
+    died_mid_boot = False
     if (container_missing or container_dead) and current_status in {"starting", "initializing"}:
         if startup_grace_until and now < startup_grace_until:
             logger.info(
@@ -268,11 +331,13 @@ async def _evaluate_server(server: dict, server_id: str, server_name: str,
                 startup_grace_until.isoformat(),
             )
             return
-        await _handle_startup_failure(server, server_id, server_name)
-        return
+        if not _startup_progressed(server, status_info):
+            await _handle_startup_failure(server, server_id, server_name)
+            return
+        died_mid_boot = True
 
     # --- Container crashed / disappeared while it should be running --------
-    if (container_missing or container_dead) and current_status == "running":
+    if (container_missing or container_dead) and (current_status == "running" or died_mid_boot):
         if startup_grace_until and now < startup_grace_until:
             logger.info(
                 "Container for %s exited inside the startup grace window, delaying crash classification",
@@ -316,20 +381,7 @@ async def _evaluate_server(server: dict, server_id: str, server_name: str,
     if (not container_missing
             and status_info.get("running")
             and current_status == "starting"):
-        updates = {
-            "status": "running",
-            "readiness_state": "ready",
-            "provisioning_state": "ready",
-            "startup_grace_until": None,
-            "updated_at": now,
-        }
-        await db.managed_servers.update_one(
-            {"id": server_id},
-            {"$set": updates},
-        )
-        await sync_server_notifications({**server, **updates})
-        _running_since[server_id] = now
-        logger.info("Server %s transitioned from starting → running", server_name)
+        await _advance_startup(server, server_id, server_name, container_name, status_info, now)
         return
 
     if (not container_missing
@@ -373,6 +425,102 @@ async def _evaluate_server(server: dict, server_id: str, server_name: str,
                 _incidents_checked_for_run[server_id] = run_key
                 if resolved:
                     logger.info("Auto-resolved %d incident(s) for %s (stable >5 min)", resolved, server_name)
+
+
+def _read_run_console_log(server: dict, since) -> str:
+    """The end of the game's newest console.log, in file order, or "" when the
+    newest one predates this run. The game opens a new log folder per launch."""
+    for path in discover_log_files(server):
+        if not path.name.lower().startswith("console"):
+            continue
+        try:
+            stat = path.stat()
+            if since is not None and stat.st_mtime < since:
+                return ""
+            with open(path, "rb") as handle:
+                handle.seek(max(0, stat.st_size - STARTUP_CONSOLE_TAIL_BYTES))
+                return handle.read().decode("utf-8", errors="replace")
+        except OSError:
+            return ""
+    return ""
+
+
+async def _run_log(server: dict, container_name: str, status_info: dict) -> str:
+    """The current run's log in the order it was written: container stdout
+    (SteamCMD, which runs first) followed by the game's console.log, where the
+    game writes its Workshop downloads. Only this run counts, so a previous
+    boot's "online" line is ignored."""
+    started_at = _parse_datetime((status_info or {}).get("started_at"))
+    since = int(started_at.timestamp()) if started_at and started_at.year >= 2000 else None
+    try:
+        stdout = await docker_agent.get_container_logs(
+            container_name, tail=STARTUP_LOG_TAIL_LINES, since=since,
+        )
+    except Exception:
+        stdout = ""
+    try:
+        console = await asyncio.to_thread(_read_run_console_log, server, since)
+    except Exception:
+        console = ""
+    return f"{stdout}\n{console}"
+
+
+async def _answers_steam_query(server: dict) -> bool:
+    ports = server.get("ports") or {}
+    try:
+        return bool(await query_a2s_info(get_server_runtime_host(), int(ports.get("query", 17777))))
+    except Exception:
+        return False
+
+
+async def _advance_startup(server: dict, server_id: str, server_name: str,
+                           container_name: str, status_info: dict, now: datetime):
+    """Record which boot phase a starting server is in; promote it once online."""
+    run_key = str(status_info.get("started_at") or "")
+    # A restart marks the server "starting" before the old container stops;
+    # that container's log says "online" and must not promote the new boot.
+    started_at = _parse_datetime(status_info.get("started_at"))
+    last_started = _parse_datetime(server.get("last_started"))
+    if (started_at and last_started and started_at < last_started
+            and (now - last_started).total_seconds() < RESTART_HANDOVER_SECONDS):
+        return
+    same_run = server.get("startup_phase_run") == run_key
+    stored = server.get("startup_phase") if same_run else None
+
+    seen, ready = scan_startup_phase(await _run_log(server, container_name, status_info))
+    # No marker in view (it scrolled out of the tail): keep what was last seen.
+    phase = seen or stored or "starting"
+
+    # The Steam query only answers once the game is up; it confirms readiness
+    # when the online line has scrolled out of the tail or never matched.
+    if not ready and phase in ("starting", "initializing"):
+        ready = await _answers_steam_query(server)
+    if not ready and phase == "starting" and _seconds_up(status_info, now) >= STARTUP_UNTRACKED_PROMOTE_SECONDS:
+        logger.info("Server %s logged no startup markers; promoting on container uptime", server_name)
+        ready = True
+
+    if ready:
+        updates = {
+            "status": "running",
+            "readiness_state": "ready",
+            "provisioning_state": "ready",
+            "startup_grace_until": None,
+            "startup_phase": None,
+            "startup_phase_run": None,
+            "updated_at": now,
+        }
+        await db.managed_servers.update_one({"id": server_id}, {"$set": updates})
+        await sync_server_notifications({**server, **updates})
+        _running_since[server_id] = now
+        logger.info("Server %s transitioned from starting → running", server_name)
+        return
+
+    if phase != server.get("startup_phase") or not same_run:
+        await db.managed_servers.update_one(
+            {"id": server_id, "status": "starting"},
+            {"$set": {"startup_phase": phase, "startup_phase_run": run_key, "updated_at": now}},
+        )
+        logger.info("Server %s startup phase: %s", server_name, phase)
 
 
 async def _end_crash_loop(server: dict, server_id: str, server_name: str,
@@ -459,6 +607,8 @@ async def _handle_crash(server: dict, server_id: str, server_name: str,
             restart_updates = {
                 "status": "starting",
                 "readiness_state": "initializing",
+                "startup_phase": "starting",
+                "startup_phase_run": None,
                 "startup_grace_until": datetime.now(timezone.utc) + timedelta(minutes=5),
                 "updated_at": datetime.now(timezone.utc),
             }
