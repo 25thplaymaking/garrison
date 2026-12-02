@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { CheckCircle, Globe, Loader2, Wifi, XCircle } from 'lucide-react';
 import { formatApiError } from '@/utils/errorMessages';
 import AlertWebhooksCard from '@/components/servers/AlertWebhooksCard';
+import AlertEmailsCard from '@/components/servers/AlertEmailsCard';
 
 const LIST_SITE = 'https://reforgermods.net';
 
@@ -97,6 +98,8 @@ function IntegrationsModule() {
       </Card>
 
       <AlertWebhooksCard />
+
+      <AlertEmailsCard />
     </div>
   );
 }

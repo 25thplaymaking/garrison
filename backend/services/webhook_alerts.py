@@ -81,7 +81,16 @@ async def webhook_alert_loop(interval: int = 60) -> None:
         try:
             servers = await db.managed_servers.find({}, {"_id": 0, "id": 1, "name": 1, "status": 1}).to_list(500)
             alerts, last_status = detect_down_transitions(servers, last_status)
-            await deliver(alerts)
+            if alerts:
+                from services import email_alerts
+
+                # Each channel fails on its own: a dead webhook must not
+                # stop the email, nor the reverse.
+                for channel in (deliver, email_alerts.deliver):
+                    try:
+                        await channel(alerts)
+                    except Exception:
+                        logger.exception("alert delivery via %s failed", channel.__module__)
             await asyncio.sleep(interval)
         except asyncio.CancelledError:
             break
