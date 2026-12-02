@@ -41,7 +41,7 @@ creates the container, writes the config, publishes the ports and keeps an eye o
 **Panel**
 - Local accounts with two roles: **admin** (servers, accounts, audit log) and **operator** (servers)
 - Audit log of every change, with passwords and keys masked
-- Server-down alerts to Discord (or any HTTPS webhook), and by email with the likely crash cause from the crash analysis
+- Server-down alerts to Discord (or any HTTPS webhook) and by email, with the likely crash cause from the crash analysis
 - Optional AI helpers (file assist, crash-fix suggestions, log triage) when you
   set an OpenAI or Anthropic API key. Everything works without them.
 
