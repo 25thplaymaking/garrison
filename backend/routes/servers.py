@@ -5764,12 +5764,10 @@ async def test_webhook(webhook_id: str, current_user: dict = Depends(_require_se
         raise HTTPException(status_code=404, detail="Webhook not found")
     await _assert_safe_webhook_url(webhook["url"])
     import httpx
-    payload = {
-        "event": "test",
-        "content": "Test notification from Garrison. Server-down alerts will arrive here.",
-        "message": "Test notification from Garrison",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    }
+    from services.webhook_alerts import sample_payload
+
+    # A sample alert in the real layout, so the test shows what a crash looks like.
+    payload = sample_payload()
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(webhook["url"], json=payload)
