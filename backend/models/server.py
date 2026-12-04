@@ -144,6 +144,9 @@ class ServerCreate(BaseModel):
     max_fps: int = 120
     startup_parameters: List[str] = Field(default_factory=list)
     sat_enabled: bool = True
+    # Start from a saved setup (routes/server_setups.py): its config and mods,
+    # and its runtime options for any field this request leaves out.
+    setup_id: Optional[str] = None
 
 
 class ServerUpdate(BaseModel):
