@@ -153,6 +153,11 @@ async def diagnose(server_id: str) -> Optional[Dict[str, Any]]:
             return None
         result = await asyncio.to_thread(crash_analysis.diagnose_server, server, running=False)
         diagnosis = result.get("diagnosis")
+        if diagnosis and diagnosis.get("stale"):
+            # The newest failed session is older than a boot that came
+            # online, so it describes an earlier crash, not this one. Saying
+            # "no cause found" beats naming the wrong cause.
+            return None
         if diagnosis:
             # Workshop names and database-backed fixes, as the Diagnosis tab shows.
             from routes.servers_diagnosis import _enrich

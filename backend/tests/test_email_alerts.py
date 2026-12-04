@@ -145,6 +145,26 @@ def test_diagnose_never_raises(monkeypatch):
     assert asyncio.run(ea.diagnose("s")) is None
 
 
+@pytest.mark.parametrize("stale, expect_cause", [(True, False), (False, True)])
+def test_diagnose_skips_an_earlier_crash(monkeypatch, stale, expect_cause):
+    """A failed session from before a boot that came online is not this crash."""
+    import routes.servers_diagnosis as diag_routes
+    from services import crash_analysis
+
+    monkeypatch.setattr(ea, "db", MemoryDb(managed_servers=[{"id": "s", "name": "A"}]))
+    monkeypatch.setattr(
+        crash_analysis, "diagnose_server",
+        lambda server, running=False: {"diagnosis": {**DIAGNOSIS, "stale": stale}},
+    )
+
+    async def enrich(server, diagnosis):
+        return diagnosis
+
+    monkeypatch.setattr(diag_routes, "_enrich", enrich)
+    result = asyncio.run(ea.diagnose("s"))
+    assert (result is not None and result["primary"]["title"] == "Missing dependency") is expect_cause
+
+
 @pytest.mark.parametrize("exc, phrase", [
     (smtplib.SMTPAuthenticationError(535, b"no"), "app password"),
     (ssl.SSLError("wrong version"), "TLS failed"),
