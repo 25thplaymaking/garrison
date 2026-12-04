@@ -28,6 +28,7 @@ from routes.config_health import router as config_health_router
 from routes.diagnostics import router as diagnostics_router
 from routes.log_monitor import router as log_monitor_router
 from routes.realtime import router as realtime_router
+from routes.server_setups import router as server_setups_router
 from routes.servers import router as servers_router
 from routes.servers_diagnosis import router as servers_diagnosis_router
 from routes.servers_files import router as servers_files_router
@@ -224,6 +225,7 @@ for router in (
     servers_files_router,
     servers_ws_router,
     servers_diagnosis_router,
+    server_setups_router,
     config_health_router,
     log_monitor_router,
     diagnostics_router,
