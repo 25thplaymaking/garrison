@@ -195,7 +195,22 @@ const EMPTY_FORM = {
   startup_parameters: '',
   tags: [],
   sat_enabled: true,
+  setup_id: '',
 };
+
+/** The New Server form, prefilled from a saved setup (issue #3). */
+export function formFromSetup(form, setup) {
+  if (!setup) return { ...form, setup_id: '' };
+  const s = setup.summary || {};
+  const next = { ...form, setup_id: setup.id };
+  if (typeof s.auto_restart === 'boolean') next.auto_restart = s.auto_restart;
+  if (Number.isFinite(s.max_restart_attempts)) next.max_restart_attempts = s.max_restart_attempts;
+  if (typeof s.log_stats_enabled === 'boolean') next.log_stats_enabled = s.log_stats_enabled;
+  if (Number.isFinite(s.max_fps)) next.max_fps = s.max_fps;
+  if (Array.isArray(s.startup_parameters)) next.startup_parameters = s.startup_parameters.join('\n');
+  if (typeof s.sat_enabled === 'boolean') next.sat_enabled = s.sat_enabled;
+  return next;
+}
 
 function ServerDashboard() {
   const { user } = useAuth();
@@ -243,6 +258,7 @@ function ServerDashboard() {
   const [tagInput, setTagInput] = useState('');
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState(null);
+  const [createSetups, setCreateSetups] = useState([]);
 
   const canManage = user && hasPermission(user.role, PERMISSIONS.MANAGE_SERVERS);
 
@@ -511,6 +527,7 @@ function ServerDashboard() {
           .map((value) => value.trim())
           .filter(Boolean),
         sat_enabled: form.sat_enabled,
+        setup_id: form.setup_id || undefined,
       };
       const res = await apiClient.post('/servers', createPayload, {
         validateStatus: (s) => s < 400,
@@ -660,6 +677,13 @@ function ServerDashboard() {
     setTagInput('');
     setCreateError(null);
     setShowCreateModal(true);
+    // New servers start from the default setup when there is one.
+    apiClient.get('/setups').then(({ data }) => {
+      const list = Array.isArray(data?.setups) ? data.setups : [];
+      setCreateSetups(list);
+      const preferred = list.find((s) => s.is_default);
+      if (preferred) setForm((prev) => (prev.setup_id ? prev : formFromSetup(prev, preferred)));
+    }).catch(() => setCreateSetups([]));
   }, []);
 
   const handleServerNavigate = useCallback((serverId) => {
@@ -983,6 +1007,37 @@ function ServerDashboard() {
                 style={{ fontFamily: "var(--font-mono)" }}
               />
             </div>
+
+            {/* Start from a saved setup */}
+            {createSetups.length > 0 && (
+              <div className="space-y-2">
+                <Label htmlFor="srv-setup" className="text-xs text-mil-muted font-medium">
+                  Start from setup
+                </Label>
+                <select
+                  id="srv-setup"
+                  value={form.setup_id}
+                  onChange={(e) => setForm((p) => formFromSetup(p, createSetups.find((s) => s.id === e.target.value)))}
+                  className="h-9 w-full border border-[rgba(232,131,58,0.15)] bg-mil-bg-deep px-2 text-sm text-mil-fg"
+                >
+                  <option value="">None: blank server</option>
+                  {createSetups.map((s) => (
+                    <option key={s.id} value={s.id}>{s.name}{s.is_default ? ' (default)' : ''}</option>
+                  ))}
+                </select>
+                {form.setup_id && (() => {
+                  const chosen = createSetups.find((s) => s.id === form.setup_id);
+                  const s = chosen?.summary || {};
+                  return (
+                    <p className="text-[11px] text-mil-dim">
+                      Mods, scenario, admins and game settings come from {chosen?.name}
+                      {s.mod_count != null ? ` (${s.mod_count} mod${s.mod_count === 1 ? '' : 's'}${s.scenario_id ? `, ${s.scenario_id}` : ''})` : ''}.
+                      The options below are prefilled from it.
+                    </p>
+                  );
+                })()}
+              </div>
+            )}
 
             {/* Description */}
             <div className="space-y-2">

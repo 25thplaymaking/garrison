@@ -17,7 +17,13 @@ creates the container, writes the config, publishes the ports and keeps an eye o
 
 **Fleet**
 - Fleet dashboard: status, players, FPS and uptime per server, start/stop/restart
-- Create servers with automatic port allocation (game, query, RCON blocks)
+- Create servers with automatic port allocation (game, query, RCON blocks),
+  blank or from a saved setup
+- Setups: save a server's mod list, scenario, name, admins and settings under a
+  name and load it onto any server. A setup can build on another (usually the
+  default) and keep only what it changes, so editing the default carries into
+  every setup that did not change that value. Ports, RCON and passwords stay
+  with each server.
 - Config Health: one verdict per server from separate checks (container, panel
   state, Steam query, crash loop, incidents, config file drift, engine rules)
 - Statistics and fleet-wide diagnostics (mod issues, log error catalogue)

@@ -1070,6 +1070,27 @@ async def create_server(
     except server_capacity.ServerCapacityError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
+    setup_record = None
+    script_limit_patch = False
+    if body.setup_id:
+        from routes.server_setups import resolved_setup
+        from services.server_setups import RUNTIME_FIELDS, setup_config
+
+        setup, values = await resolved_setup(body.setup_id)
+        # The setup fills the config and mods; for runtime options a value the
+        # request sends explicitly (the dialog shows them prefilled) wins.
+        fill = {"config": setup_config(values)}
+        for field in RUNTIME_FIELDS:
+            if field in values and field not in body.model_fields_set:
+                fill[field] = values[field]
+        body = body.model_copy(update=fill)
+        script_limit_patch = bool(values.get("script_limit_patch", False))
+        setup_record = {
+            "id": setup["id"],
+            "name": setup.get("name", ""),
+            "applied_at": datetime.now(timezone.utc).isoformat(),
+        }
+
     max_retries = 3
     doc = None
 
@@ -1090,6 +1111,7 @@ async def create_server(
             max_restart_attempts=body.max_restart_attempts,
             log_stats_enabled=body.log_stats_enabled,
             max_fps=body.max_fps,
+            script_limit_patch=script_limit_patch,
             startup_parameters=body.startup_parameters,
             startup_grace_until=_startup_grace_until(),
             created_by=current_user["id"],
@@ -1103,6 +1125,8 @@ async def create_server(
             sat_status="pending" if body.sat_enabled else "not_applicable",
         )
         doc = apply_runtime_defaults(server.model_dump())
+        if setup_record:
+            doc["setup"] = setup_record
         try:
             doc["config"] = generate_reforger_config(doc)
             await db.managed_servers.insert_one(doc)
