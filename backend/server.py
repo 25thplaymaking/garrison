@@ -23,6 +23,7 @@ from config import (
 )
 from database import db
 from middleware.security_headers import SecurityHeadersMiddleware
+from routes.alert_emails import router as alert_emails_router
 from routes.auth import create_user_record, router as auth_router
 from routes.config_health import router as config_health_router
 from routes.diagnostics import router as diagnostics_router
@@ -228,6 +229,7 @@ for router in (
     log_monitor_router,
     diagnostics_router,
     realtime_router,
+    alert_emails_router,
 ):
     api.include_router(router)
 app.include_router(api)

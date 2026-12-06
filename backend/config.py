@@ -46,6 +46,19 @@ ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 # Public URL of the panel (used in links inside notifications).
 SITE_URL = os.environ.get("SITE_URL", "").rstrip("/")
 
+# ── Optional email alerts ───────────────────────────────────────────────────
+# Server-down alerts go to the addresses on the Integrations tab. Off unless
+# SMTP_HOST is set. SMTP_SECURITY: "starttls" (port 587), "ssl" (465) or "none".
+SMTP_HOST = os.environ.get("SMTP_HOST", "").strip()
+SMTP_SECURITY = os.environ.get("SMTP_SECURITY", "starttls").strip().lower()
+if SMTP_SECURITY not in ("starttls", "ssl", "none"):
+    raise RuntimeError(f"SMTP_SECURITY must be starttls, ssl or none, not {SMTP_SECURITY!r}.")
+SMTP_PORT = int(os.environ.get("SMTP_PORT", "") or (465 if SMTP_SECURITY == "ssl" else 587))
+SMTP_USERNAME = os.environ.get("SMTP_USERNAME", "").strip()
+# Gmail shows app passwords in groups of four; the spaces are not part of it.
+SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "").replace(" ", "")
+SMTP_FROM = os.environ.get("SMTP_FROM", "").strip()
+
 # ── Optional AI helpers (file assist, crash fixes, log triage) ─────────────
 # Off unless OPENAI_API_KEY or ANTHROPIC_API_KEY is set.
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "").strip()
